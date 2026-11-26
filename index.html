@@ -1079,6 +1079,8 @@ button.add,
     </div>
   </div>
 
+  <button class="add" data-action="new">＋ Aggiungi prodotto</button>
+
   <div class="toolbar">
     <input id="search" type="search" placeholder="Cerca prodotto...">
     <button class="secondary" data-action="scan" aria-label="Scansiona barcode">📷</button>
@@ -1091,7 +1093,6 @@ button.add,
   </div>
 
   <div id="products" class="products"></div>
-  <button class="add" data-action="new">＋ Aggiungi prodotto</button>
 </main>
 
 <!-- MODULO PRODOTTO -->
@@ -1637,63 +1638,95 @@ button.add,
     $("pFormat").value = "";
     $("pImage").value = "";
 
-    var url =
-      "https://world.openfoodfacts.org/api/v2/product/" +
-      encodeURIComponent(code) +
-      ".json?fields=code,status,product_name,product_name_it,generic_name,generic_name_it,brands,quantity,image_front_url,image_front_small_url,image_url,selected_images";
+    // Open Food Facts è pensato soprattutto per alimenti.
+    // Per bagno e pulizia proviamo anche i cataloghi dedicati ai prodotti
+    // cosmetici e ai prodotti di uso quotidiano/domestico.
+    var catalogues;
+    if (category === "bagno") {
+      catalogues = [
+        "https://world.openbeautyfacts.org/api/v2/product/",
+        "https://world.openproductsfacts.org/api/v2/product/",
+        "https://world.openfoodfacts.org/api/v2/product/"
+      ];
+    } else if (category === "pulizia") {
+      catalogues = [
+        "https://world.openproductsfacts.org/api/v2/product/",
+        "https://world.openbeautyfacts.org/api/v2/product/",
+        "https://world.openfoodfacts.org/api/v2/product/"
+      ];
+    } else {
+      catalogues = [
+        "https://world.openfoodfacts.org/api/v2/product/",
+        "https://world.openproductsfacts.org/api/v2/product/",
+        "https://world.openbeautyfacts.org/api/v2/product/"
+      ];
+    }
 
-    fetch(url, {
-      headers: {"Accept": "application/json"}
-    }).then(function(r) {
-      if (!r.ok) throw new Error("HTTP " + r.status);
-      return r.json();
-    }).then(function(data) {
-      if (!data || data.status !== 1 || !data.product) {
+    var fields = "code,status,product_name,product_name_it,generic_name,generic_name_it,brands,quantity,image_front_url,image_front_small_url,image_url,selected_images";
+
+    function lookupCatalogue(index) {
+      if (index >= catalogues.length) {
         alert(
-          "Prodotto non trovato su Open Food Facts. Il barcode è stato mantenuto: puoi compilare i dati manualmente."
+          "Barcode letto correttamente, ma il prodotto non è presente nei cataloghi consultati. Il codice è stato mantenuto: puoi inserire nome, marca e formato manualmente."
         );
-        return;
+        return Promise.resolve();
       }
 
-      var p = data.product;
+      var url = catalogues[index] +
+        encodeURIComponent(code) +
+        ".json?fields=" + fields;
 
-      var name = p.product_name_it || p.product_name ||
-        p.generic_name_it || p.generic_name || "";
+      return fetch(url, {
+        headers: {"Accept": "application/json"}
+      }).then(function(r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      }).then(function(data) {
+        if (!data || data.status !== 1 || !data.product) {
+          return lookupCatalogue(index + 1);
+        }
 
-      var brand = p.brands || "";
-      var format = p.quantity || "";
+        var p = data.product;
+        var name = p.product_name_it || p.product_name ||
+          p.generic_name_it || p.generic_name || "";
+        var brand = p.brands || "";
+        var format = p.quantity || "";
 
-      var imageUrl = p.image_front_url ||
-        p.image_front_small_url ||
-        p.image_url ||
-        (p.selected_images && p.selected_images.front &&
-          p.selected_images.front.display &&
-          (p.selected_images.front.display.it ||
-           p.selected_images.front.display.en ||
-           Object.values(p.selected_images.front.display)[0])) ||
-        "";
+        var imageUrl = p.image_front_url ||
+          p.image_front_small_url ||
+          p.image_url ||
+          (p.selected_images && p.selected_images.front &&
+            p.selected_images.front.display &&
+            (p.selected_images.front.display.it ||
+             p.selected_images.front.display.en ||
+             Object.values(p.selected_images.front.display)[0])) ||
+          "";
 
-      if (name) $("pName").value = name;
-      if (brand) $("pBrand").value = brand;
-      if (format) $("pFormat").value = format;
+        if (name) $("pName").value = name;
+        if (brand) $("pBrand").value = brand;
+        if (format) $("pFormat").value = format;
 
-      if (typeof imageUrl === "string" && /^https?:\/\//i.test(imageUrl)) {
-        $("pImage").value = imageUrl;
-      }
+        if (typeof imageUrl === "string" && /^https?:\/\//i.test(imageUrl)) {
+          $("pImage").value = imageUrl;
+        }
 
-      if (!name && !imageUrl) {
-        alert(
-          "Open Food Facts ha trovato il codice, ma non ha restituito nome o immagine. Puoi completare i campi manualmente."
-        );
-      } else if (!imageUrl) {
-        alert(
-          "Prodotto trovato su Open Food Facts, ma non è disponibile una foto."
-        );
-      }
-    }).catch(function(error) {
-      console.error("Open Food Facts:", error);
+        if (!name && !imageUrl) {
+          alert(
+            "Il codice è presente nel catalogo, ma non sono disponibili nome o immagine. Puoi completare i campi manualmente."
+          );
+        } else if (!imageUrl) {
+          alert("Prodotto trovato, ma non è disponibile una foto.");
+        }
+      }).catch(function(error) {
+        console.warn("Errore consultazione catalogo " + catalogues[index], error);
+        return lookupCatalogue(index + 1);
+      });
+    }
+
+    lookupCatalogue(0).catch(function(error) {
+      console.error("Ricerca barcode:", error);
       alert(
-        "Non riesco a recuperare il prodotto online. Il barcode è stato mantenuto: controlla la connessione e inserisci i dati manualmente."
+        "Il barcode è stato letto e mantenuto, ma non riesco a consultare i cataloghi online. Controlla la connessione e inserisci i dati manualmente."
       );
     });
   }
